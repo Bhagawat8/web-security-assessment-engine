@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+{% block title %}Scan {{ scan.scan_id }} — SecOps Assessment Engine{% endblock %}
+
+{% block content %}
+<div id="scan-status-root"
+     data-status="{{ scan.status }}"
+     data-poll-url="{{ url_for('api_get_scan', scan_id=scan.scan_id) }}">
+  <section class="card">
+    <div class="scan-header-row">
+      <div>
+        <h1>
+          Scan Results
+          <span id="scan-status-label" class="badge badge-{{ scan.status }}">{{ scan.status }}</span>
+        </h1>
+        <div class="scan-meta">
+          <span><strong>ID:</strong> <code class="mono">{{ scan.scan_id }}</code></span>
+          <span><strong>Target:</strong> <code>{{ scan.target_origin }}</code></span>
+          <span><strong>Mode:</strong> {{ scan.mode }}</span>
+          <span><strong>Started:</strong> <span class="mono">{{ scan.created_at }}</span></span>
+          {% if scan.completed_at %}
+            <span><strong>Completed:</strong> <span class="mono">{{ scan.completed_at }}</span></span>
+          {% endif %}
+        </div>
+      </div>
+      <div class="actions scan-header-actions">
+        {% if scan.status != 'running' %}
+          <a class="btn btn-primary" href="{{ url_for('api_download_html', scan_id=scan.scan_id) }}">Download HTML</a>
+          <a class="btn" href="{{ url_for('api_download_csv', scan_id=scan.scan_id) }}">Download CSV</a>
+        {% else %}
+          <span class="btn btn-disabled">Download HTML</span>
+          <span class="btn btn-disabled">Download CSV</span>
+        {% endif %}
+        <a class="btn" href="{{ url_for('api_get_scan', scan_id=scan.scan_id) }}">View JSON API</a>
+        <a class="btn" href="{{ url_for('index') }}">New Scan</a>
+      </div>
+    </div>
+
+    {% if scan.status == 'running' %}
+      <div id="scan-running-banner" class="alert alert-info">
+        Scan is currently running against <code>{{ scan.target_origin }}</code>.
+        This page will refresh automatically once finished.
+      </div>
+    {% endif %}
+
+    {% if scan.errors %}
+      <div class="alert" role="alert">
+        <strong>Scan errors:</strong>
+        <ul>
+          {% for err in scan.errors %}
+            <li>{{ err }}</li>
+          {% endfor %}
+        </ul>
+      </div>
+    {% endif %}
+
+    <div class="kpi-row">
+      <div class="kpi">
+        <div class="kpi-val">{{ scan.summary.total }}</div>
+        <div class="kpi-label">Total</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">{{ scan.summary.pass }}</div>
+        <div class="kpi-label">Pass</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">{{ scan.summary.fail }}</div>
+        <div class="kpi-label">Fail</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">{{ scan.summary.inconclusive }}</div>
+        <div class="kpi-label">Inconclusive</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">{{ scan.summary.error }}</div>
+        <div class="kpi-label">Error</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">{{ scan.summary.not_applicable }}</div>
+        <div class="kpi-label">N/A</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Findings</h2>
+    {% if scan.results %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Check</th>
+              <th>Resource</th>
+              <th>Context</th>
+              <th>Status</th>
+              <th>Severity</th>
+              <th>Evidence &amp; Explanation</th>
+              <th>Remediation</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for r in scan.results %}
+              <tr>
+                <td>
+                  <code class="mono"><strong>{{ r.check_id }}</strong></code><br>
+                  {{ r.title }}
+                </td>
+                <td class="nowrap"><code>{{ r.resource }}</code></td>
+                <td class="nowrap">{{ r.auth_context }}</td>
+                <td class="nowrap"><span class="badge badge-{{ r.status }}">{{ r.status }}</span></td>
+                <td class="nowrap">
+                  {% if r.severity %}
+                    <span class="badge sev-{{ r.severity }}">{{ r.severity }}</span>
+                  {% else %}
+                    &mdash;
+                  {% endif %}
+                </td>
+                <td>
+                  {% if r.evidence %}
+                    <div><strong>Evidence:</strong> <code>{{ r.evidence }}</code></div>
+                  {% endif %}
+                  <div class="detail-note">{{ r.explanation }}</div>
+                  {% if r.rationale %}
+                    <div class="detail-note"><strong>Rationale:</strong> {{ r.rationale }}</div>
+                  {% endif %}
+                </td>
+                <td>{{ r.remediation or '—' }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="subtitle">
+        {% if scan.status == 'running' %}
+          Waiting for checks to finish...
+        {% else %}
+          No check results recorded.
+        {% endif %}
+      </p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+  <script src="{{ url_for('static', filename='poll.js') }}"></script>
+{% endblock %}

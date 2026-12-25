@@ -1,0 +1,106 @@
+{
+  "scan_id": "ba45b1bd-18c8-4d6d-be1d-87a47c15458e",
+  "status": "completed",
+  "mode": "full",
+  "target_origin": "http://127.0.0.1:8081",
+  "created_at": "2026-12-25T14:41:38.334324Z",
+  "completed_at": "2026-12-25T14:41:41.200127Z",
+  "summary": {
+    "total": 8,
+    "pass": 4,
+    "fail": 4,
+    "inconclusive": 0,
+    "error": 0,
+    "not_applicable": 0
+  },
+  "results": [
+    {
+      "check_id": "WEB-001",
+      "title": "Framing protection",
+      "resource": "/catalog",
+      "auth_context": "public",
+      "status": "pass",
+      "evidence": "Content-Security-Policy: frame-ancestors 'none'",
+      "explanation": "frame-ancestors 'none' blocks all framing. Limits: header checks only reflect the scanned path and enforced HTTP headers; they do not protect against DoubleClickjacking (top-level attacks), legacy browsers without CSP/XFO support, reverse proxies stripping headers, or Report-Only policies. Note CSP3 treats http:// sources as matching https:// upgrades, and strict domain matching does not treat literal IP addresses as domain hosts.",
+      "remediation": ""
+    },
+    {
+      "check_id": "WEB-002",
+      "title": "MIME sniffing protection",
+      "resource": "/catalog",
+      "auth_context": "public",
+      "status": "pass",
+      "evidence": "nosniff",
+      "explanation": "Required header present. Note: effectiveness also depends on serving accurate Content-Type headers (including charset for HTML).",
+      "remediation": ""
+    },
+    {
+      "check_id": "WEB-003",
+      "title": "Session cookie HttpOnly",
+      "resource": "/login",
+      "auth_context": "analyst",
+      "status": "fail",
+      "evidence": "lab_session=<REDACTED>; Path=/; SameSite=Lax",
+      "explanation": "Configured session cookie 'lab_session' is missing the HttpOnly attribute (unrelated cookies ignored). Limit: HttpOnly blocks JavaScript access via document.cookie, reducing session token theft, but does not prevent same-origin XSS from issuing authenticated requests.",
+      "remediation": "Add the 'HttpOnly' flag to the Set-Cookie header for 'lab_session'.",
+      "severity": "medium",
+      "rationale": "Without HttpOnly, client-side JavaScript can read the session cookie via document.cookie, increasing session hijacking impact if an XSS flaw exists."
+    },
+    {
+      "check_id": "WEB-004",
+      "title": "Session cookie SameSite",
+      "resource": "/login",
+      "auth_context": "analyst",
+      "status": "pass",
+      "evidence": "lab_session=<REDACTED>; Path=/; SameSite=Lax",
+      "explanation": "Configured session cookie 'lab_session' explicitly declares SameSite=Lax (unrelated cookies ignored). Limits: SameSite=Lax still sends cookies on top-level cross-site safe GET navigations; SameSite is defense-in-depth and does not replace CSRF tokens; it does not isolate same-site cross-origin sibling subdomains or unauthenticated actions. When omitted, browsers may apply a 2-minute Lax+POST grace window (RFC 6265bis). Local HTTP is intentional here, so Secure and __Host-/__Secure- prefixes are outside required scope.",
+      "remediation": ""
+    },
+    {
+      "check_id": "WEB-005",
+      "title": "Authentication enforcement",
+      "resource": "/private/profile",
+      "auth_context": "public",
+      "status": "pass",
+      "evidence": "HTTP 401; unauthenticated request denied",
+      "explanation": "Unauthenticated request to the protected resource was properly denied.",
+      "remediation": ""
+    },
+    {
+      "check_id": "WEB-006",
+      "title": "Role enforcement",
+      "resource": "/admin",
+      "auth_context": "admin",
+      "status": "fail",
+      "evidence": "admin=HTTP 200 (JSON field 'admin_record' present); analyst=HTTP 200 (JSON field 'admin_record' present)",
+      "explanation": "Privilege escalation confirmed: both administrator and analyst sessions received the administrator-only synthetic record. Note: auth_context='admin' reflects the verified baseline role alongside the analyst probe.",
+      "remediation": "Enforce server-side role-based access control (RBAC) requiring the administrator role on this endpoint and return HTTP 403 for non-admin users.",
+      "severity": "high",
+      "rationale": "Missing role checks allow any lower-privileged authenticated account to read or potentially modify administrator-only resources."
+    },
+    {
+      "check_id": "WEB-007",
+      "title": "Sensitive response caching",
+      "resource": "/private/profile",
+      "auth_context": "analyst",
+      "status": "fail",
+      "evidence": "public, max-age=60",
+      "explanation": "Cache-Control lacks 'no-store' ('public' permits shared proxy and browser caching; 'max-age' does not prohibit cache storage). Limits: HTTP Cache-Control: no-store governs compliant HTTP caches only; it does not control the JavaScript Cache API (caches), BFCache/history navigation edge cases (RFC 9111 / MDN), or compromised endpoints. Public catalog pages are outside this check.",
+      "remediation": "Set 'Cache-Control: no-store' on authenticated responses containing sensitive data. Do not substitute 'private' or 'no-cache' alone.",
+      "severity": "medium",
+      "rationale": "Without Cache-Control: no-store, sensitive user data may be persisted in shared proxy caches or local browser caches and exposed to other users."
+    },
+    {
+      "check_id": "WEB-008",
+      "title": "Diagnostic disclosure",
+      "resource": "/diagnostics",
+      "auth_context": "public",
+      "status": "fail",
+      "evidence": "HTTP 500; JSON field 'debug_trace' present (len=26, value omitted)",
+      "explanation": "Response exposed the diagnostic field 'debug_trace' in JSON output. Full diagnostic content is omitted from this report.",
+      "remediation": "Use a global exception handler that logs diagnostic traces strictly server-side and returns a generic client error (e.g., RFC 9457 Problem Details without trace fields).",
+      "severity": "medium",
+      "rationale": "Exposing debug traces leaks internal implementation details that assist attackers with reconnaissance and exploit chaining."
+    }
+  ]
+}

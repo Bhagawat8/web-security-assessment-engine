@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}SecOps Assessment Engine{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="{{ url_for('index') }}">SecOps Web Security Assessment Engine</a>
+      <span class="topbar-note">Authorized Local Assessment &bull; WEB-001 to WEB-008</span>
+    </div>
+  </header>
+  <main class="container">
+    {% if error_title %}
+      <section class="card">
+        <h1>{{ error_title }}</h1>
+        <p>{{ error_message }}</p>
+        <a class="btn btn-primary" href="{{ url_for('index') }}">Back to Scanner</a>
+      </section>
+    {% else %}
+      {% block content %}{% endblock %}
+    {% endif %}
+  </main>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

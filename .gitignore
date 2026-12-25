@@ -1,0 +1,40 @@
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local secrets & environment files
+.env
+.env.*
+*.pem
+*.key
+
+# Build archives & downloaded temporary scan reports
+*.zip
+scan-*.html
+scan-*.csv
+scan-*.json
+*.log
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Non-submission folders (internal scratch & SecOps brief materials)
+# IMPORTANT: Keep any GitHub repository PRIVATE per challenge confidentiality rules.
+trash/
+project_data/

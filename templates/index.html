@@ -1,0 +1,247 @@
+{% extends "base.html" %}
+{% block title %}Configure Scan — SecOps Assessment Engine{% endblock %}
+
+{% block content %}
+<section class="card">
+  <h1>Start Security Assessment</h1>
+  <p class="subtitle">
+    Configure an authorized target origin, scan mode, resource paths, and form-login credentials.
+    Passwords are never logged, stored after execution, or included in reports.
+  </p>
+
+  {% if not allow_non_loopback %}
+    <div class="alert alert-info">
+      Loopback guard active: scans are restricted to <code>127.0.0.1</code>,
+      <code>localhost</code>, and <code>::1</code>.
+    </div>
+  {% endif %}
+
+  {% if errors %}
+    <div class="alert" role="alert">
+      <strong>Please fix the following configuration errors:</strong>
+      <ul>
+        {% for field, msg in errors.items() %}
+          <li><code>{{ field }}</code>: {{ msg }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+
+{% macro field_err(name) -%}
+  {% if errors.get(name) %}<span class="field-error">{{ errors.get(name) }}</span>{% endif %}
+{%- endmacro %}
+
+  <form method="post" action="{{ url_for('submit_scan_form') }}" autocomplete="off">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="grid-2">
+      <div class="field">
+        <label for="target_origin">Authorized Target Origin</label>
+        <input id="target_origin" name="target_origin" type="text" required
+               value="{{ form_values.target_origin }}" placeholder="http://127.0.0.1:8081">
+        {{ field_err('target_origin') }}
+      </div>
+      <div class="field">
+        <label for="mode">Scan Mode</label>
+        <select id="mode" name="mode">
+          <option value="full" {% if form_values.mode == 'full' %}selected{% endif %}>
+            Full (WEB-001 to WEB-008 &mdash; public, analyst &amp; admin sessions)
+          </option>
+          <option value="public" {% if form_values.mode == 'public' %}selected{% endif %}>
+            Public only (WEB-001, WEB-002, WEB-005, WEB-008)
+          </option>
+        </select>
+        {{ field_err('mode') }}
+      </div>
+    </div>
+
+    <div class="section-label">Form-Login Credentials (Full Mode)</div>
+    <div class="grid-2">
+      <div class="field">
+        <label for="analyst_username">Analyst Username</label>
+        <input id="analyst_username" name="analyst_username" type="text"
+               value="{{ form_values.analyst_username }}" autocomplete="off">
+        {{ field_err('analyst_username') }}
+      </div>
+      <div class="field">
+        <label for="analyst_password">Analyst Password</label>
+        <input id="analyst_password" name="analyst_password" type="password"
+               value="" placeholder="Enter password (not persisted)" autocomplete="new-password">
+        {{ field_err('analyst_password') }}
+      </div>
+      <div class="field">
+        <label for="admin_username">Administrator Username</label>
+        <input id="admin_username" name="admin_username" type="text"
+               value="{{ form_values.admin_username }}" autocomplete="off">
+        {{ field_err('admin_username') }}
+      </div>
+      <div class="field">
+        <label for="admin_password">Administrator Password</label>
+        <input id="admin_password" name="admin_password" type="password"
+               value="" placeholder="Enter password (not persisted)" autocomplete="new-password">
+        {{ field_err('admin_password') }}
+      </div>
+    </div>
+
+    <details {% if errors %}open{% endif %}>
+      <summary>Resource Paths, Login Fields &amp; Advanced Settings</summary>
+      <div class="section-label">Resource Paths</div>
+      <div class="grid-3">
+        <div class="field">
+          <label for="catalog_path">Public Catalog Path</label>
+          <input id="catalog_path" name="catalog_path" type="text" value="{{ form_values.catalog_path }}">
+          {{ field_err('catalog_path') }}
+        </div>
+        <div class="field">
+          <label for="login_path">Login Path</label>
+          <input id="login_path" name="login_path" type="text" value="{{ form_values.login_path }}">
+          {{ field_err('login_path') }}
+        </div>
+        <div class="field">
+          <label for="whoami_path">Session Verification (Whoami) Path</label>
+          <input id="whoami_path" name="whoami_path" type="text" value="{{ form_values.whoami_path }}">
+          {{ field_err('whoami_path') }}
+        </div>
+        <div class="field">
+          <label for="profile_path">Protected Profile Path</label>
+          <input id="profile_path" name="profile_path" type="text" value="{{ form_values.profile_path }}">
+          {{ field_err('profile_path') }}
+        </div>
+        <div class="field">
+          <label for="admin_path">Admin Record Path</label>
+          <input id="admin_path" name="admin_path" type="text" value="{{ form_values.admin_path }}">
+          {{ field_err('admin_path') }}
+        </div>
+        <div class="field">
+          <label for="diagnostics_path">Diagnostics Path</label>
+          <input id="diagnostics_path" name="diagnostics_path" type="text" value="{{ form_values.diagnostics_path }}">
+          {{ field_err('diagnostics_path') }}
+        </div>
+      </div>
+
+      <div class="section-label">Authentication Contract</div>
+      <div class="grid-3">
+        <div class="field">
+          <label for="username_field">Username Form Field</label>
+          <input id="username_field" name="username_field" type="text" value="{{ form_values.username_field }}">
+          {{ field_err('username_field') }}
+        </div>
+        <div class="field">
+          <label for="password_field">Password Form Field</label>
+          <input id="password_field" name="password_field" type="text" value="{{ form_values.password_field }}">
+          {{ field_err('password_field') }}
+        </div>
+        <div class="field">
+          <label for="session_cookie_name">Session Cookie Name</label>
+          <input id="session_cookie_name" name="session_cookie_name" type="text" value="{{ form_values.session_cookie_name }}">
+          {{ field_err('session_cookie_name') }}
+        </div>
+        <div class="field">
+          <label for="login_success_key">Login JSON Success Key (optional)</label>
+          <input id="login_success_key" name="login_success_key" type="text" value="{{ form_values.login_success_key }}">
+          {{ field_err('login_success_key') }}
+        </div>
+        <div class="field">
+          <label for="whoami_role_key">Whoami JSON Role Key</label>
+          <input id="whoami_role_key" name="whoami_role_key" type="text" value="{{ form_values.whoami_role_key }}">
+          {{ field_err('whoami_role_key') }}
+        </div>
+        <div class="field">
+          <label for="analyst_role">Expected Analyst Role</label>
+          <input id="analyst_role" name="analyst_role" type="text" value="{{ form_values.analyst_role }}">
+          {{ field_err('analyst_role') }}
+        </div>
+        <div class="field">
+          <label for="admin_role">Expected Admin Role</label>
+          <input id="admin_role" name="admin_role" type="text" value="{{ form_values.admin_role }}">
+          {{ field_err('admin_role') }}
+        </div>
+      </div>
+
+      <div class="section-label">Content Indicators &amp; Limits</div>
+      <div class="grid-3">
+        <div class="field">
+          <label for="profile_json_key">Profile JSON Key</label>
+          <input id="profile_json_key" name="profile_json_key" type="text" value="{{ form_values.profile_json_key }}">
+          {{ field_err('profile_json_key') }}
+        </div>
+        <div class="field">
+          <label for="profile_indicator">Profile Text Indicator</label>
+          <input id="profile_indicator" name="profile_indicator" type="text" value="{{ form_values.profile_indicator }}">
+          {{ field_err('profile_indicator') }}
+        </div>
+        <div class="field">
+          <label for="admin_json_key">Admin JSON Key</label>
+          <input id="admin_json_key" name="admin_json_key" type="text" value="{{ form_values.admin_json_key }}">
+          {{ field_err('admin_json_key') }}
+        </div>
+        <div class="field">
+          <label for="admin_indicator">Admin Text Indicator</label>
+          <input id="admin_indicator" name="admin_indicator" type="text" value="{{ form_values.admin_indicator }}">
+          {{ field_err('admin_indicator') }}
+        </div>
+        <div class="field">
+          <label for="diagnostic_field">Diagnostic Field Name</label>
+          <input id="diagnostic_field" name="diagnostic_field" type="text" value="{{ form_values.diagnostic_field }}">
+          {{ field_err('diagnostic_field') }}
+        </div>
+        <div class="field">
+          <label for="timeout_seconds">Request Timeout (seconds)</label>
+          <input id="timeout_seconds" name="timeout_seconds" type="number" step="0.5" min="0.5" max="30"
+                 value="{{ form_values.timeout_seconds }}">
+          {{ field_err('timeout_seconds') }}
+        </div>
+        <div class="field">
+          <label for="max_redirects">Max Redirect Hops</label>
+          <input id="max_redirects" name="max_redirects" type="number" min="0" max="10"
+                 value="{{ form_values.max_redirects }}">
+          {{ field_err('max_redirects') }}
+        </div>
+      </div>
+    </details>
+
+    <div class="actions">
+      <button class="btn btn-primary" type="submit">Start Scan</button>
+      <a class="btn" href="{{ url_for('api_list_scans') }}">View Scans JSON API</a>
+    </div>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Recent Scans</h2>
+  {% if recent_scans %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Scan ID</th>
+            <th>Target Origin</th>
+            <th>Mode</th>
+            <th>Status</th>
+            <th>Summary</th>
+            <th>Created (UTC)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in recent_scans %}
+            <tr>
+              <td class="nowrap"><a class="mono" href="{{ url_for('scan_detail', scan_id=item.scan_id) }}">{{ item.scan_id }}</a></td>
+              <td class="nowrap"><code>{{ item.target_origin }}</code></td>
+              <td class="nowrap">{{ item.mode }}</td>
+              <td class="nowrap"><span class="badge badge-{{ item.status }}">{{ item.status }}</span></td>
+              <td class="nowrap">
+                {{ item.summary.pass }} pass /
+                {{ item.summary.fail }} fail /
+                {{ item.summary.inconclusive }} inconclusive /
+                {{ item.summary.error }} error
+              </td>
+              <td class="mono nowrap">{{ item.created_at }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="subtitle">No scans run yet. Configure a target above to start your first assessment.</p>
+  {% endif %}
+</section>
+{% endblock %}
