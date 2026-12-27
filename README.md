@@ -157,11 +157,11 @@ The core scanner engine has **zero Flask dependency**, so checks, parsers, HTTP 
 │       └── auth_checks.py        # WEB-003, WEB-004, WEB-006, WEB-007
 ├── templates/
 │   ├── base.html                 # Shared layout & styled error cards (403/404/413)
-│   ├── index.html                # Scan config form (CSRF, inline per-field errors) & recent scans
+│   ├── index.html                # Scan config form (CSRF, inline per-field errors) & recent scans table
 │   ├── scan_detail.html          # Auto-polling status view, KPI cards, findings & downloads
 │   └── report.html               # Standalone offline HTML report (zero scripts, hashed CSS CSP)
 ├── static/
-│   ├── styles.css                # Clean responsive CSS with .nowrap table guards
+│   ├── styles.css                # Responsive CSS (1280px layout, .nowrap & scroll-shadow cues)
 │   └── poll.js                   # Progressive-enhancement status poller (textContent only, timeout notice)
 ├── examples/                     # Live-generated mixed (8081) & secure (8082) JSON/HTML/CSV outputs
 └── tests/                        # 76 automated tests across 9 modules
@@ -363,5 +363,5 @@ Failed checks additionally include `severity` (`critical` | `high` | `medium` | 
   - Dynamic live session-token scrubbing, URL-encoded passwords, extended query keys, refcounted shared logger filter (`secops.scanner` + `httpx`)
   - XSS HTML escaping, SHA-256 CSP hash, CSV ASCII + `\n` + Unicode/full-width formula neutralization, JSON/HTML/CSV parity
   - CSRF token, `Origin: null` / `Sec-Fetch-Site: cross-site` rejection, `Vary` headers, `409` while running, `413` styled HTML, worker crash callback, 6-way concurrent thread safety, single `Date` header on static files (live Werkzeug), and end-to-end scans against unmodified `lab.py` (`mixed` & `secure`).
-- **Live Chromium QA:** **10 / 10** interactive scenarios passed (including validation auto-opening `<details>`, metadata IP block, mixed/secure/public/failed-login/404/unreachable scans, header & download checks, narrow `768px` layout).
+- **Live Chromium QA:** Full interactive pass verified (homepage, single `Date` header on static assets, `Vary` headers, validation auto-opening `<details>`, metadata IP block, mixed/secure/public/failed-login/404/unreachable scans, SHA-256 CSP hash byte-for-byte match on `report.html`, exact `text/csv; charset=utf-8` on `report.csv`, and `768px` responsive table layout).
 - **Fresh-copy ZIP test:** Packaged 41 clean files (`90 KB`, excluding `.venv/`, `__pycache__/`, `.pytest_cache/`, `trash/`, `project_data/`), extracted to a clean directory with a fresh virtualenv, installed `requirements-dev.txt`, and ran `pytest -q` → **76 passed**.

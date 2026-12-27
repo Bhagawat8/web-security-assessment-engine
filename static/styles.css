@@ -47,7 +47,7 @@ body {
 }
 
 .topbar-inner {
-  max-width: 1180px;
+  max-width: 1280px;
   margin: 0 auto;
   display: flex;
   align-items: center;
@@ -69,7 +69,7 @@ body {
 }
 
 .container {
-  max-width: 1180px;
+  max-width: 1280px;
   margin: 1.5rem auto 3rem;
   padding: 0 1.25rem;
 }
@@ -310,6 +310,17 @@ details[open] summary {
 
 .table-wrap {
   overflow-x: auto;
+  /* Pure-CSS horizontal scroll shadow cues (appear only when table overflows). */
+  background-image:
+    linear-gradient(to right, #ffffff, #ffffff),
+    linear-gradient(to right, #ffffff, #ffffff),
+    linear-gradient(to right, rgba(16, 32, 51, 0.14), rgba(16, 32, 51, 0)),
+    linear-gradient(to left, rgba(16, 32, 51, 0.14), rgba(16, 32, 51, 0));
+  background-position: left center, right center, left center, right center;
+  background-repeat: no-repeat;
+  background-color: #ffffff;
+  background-size: 20px 100%, 20px 100%, 10px 100%, 10px 100%;
+  background-attachment: local, local, scroll, scroll;
 }
 
 table {

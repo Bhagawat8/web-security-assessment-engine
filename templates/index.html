@@ -234,7 +234,7 @@
                 {{ item.summary.inconclusive }} inconclusive /
                 {{ item.summary.error }} error
               </td>
-              <td class="mono nowrap">{{ item.created_at }}</td>
+              <td class="mono nowrap" title="{{ item.created_at }}">{{ item.created_at[:19] ~ 'Z' if item.created_at else '' }}</td>
             </tr>
           {% endfor %}
         </tbody>
