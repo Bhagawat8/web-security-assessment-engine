@@ -9,13 +9,16 @@ from ..http_client import SafeHttpError
 from ..models import CheckResult
 from ..parsers import analyze_cache_control, select_target_cookies
 from ..redaction import redact_text
+from .common import error_result, fetch_or_error
 from .public_checks import _matches_indicator, _normalize_path_for_compare
 
 if TYPE_CHECKING:
     from . import ScanContext
 
 
-def _require_analyst_session(ctx: "ScanContext", check_id: str, title: str, resource: str) -> CheckResult | None:
+def _require_analyst_session(
+    ctx: "ScanContext", check_id: str, title: str, resource: str
+) -> CheckResult | None:
     session = ctx.analyst_session
     if session is None or not session.verified or ctx.analyst_client is None:
         reason = session.reason if session is not None else "Analyst session was not initialized."
@@ -35,22 +38,17 @@ def _require_analyst_session(ctx: "ScanContext", check_id: str, title: str, reso
     return None
 
 
-def check_web_003_cookie_httponly(ctx: "ScanContext") -> CheckResult:
-    """WEB-003: Verify the configured session cookie sets HttpOnly."""
-    resource = ctx.config.paths.login_path
-    cookie_name = ctx.config.auth.session_cookie_name
-    secrets = ctx.config.secrets()
-
-    missing = _require_analyst_session(ctx, "WEB-003", "Session cookie HttpOnly", resource)
+def _load_target_session_cookies(ctx: "ScanContext", check_id: str, title: str, resource: str):
+    missing = _require_analyst_session(ctx, check_id, title, resource)
     if missing is not None:
-        return missing
-
+        return None, missing
     assert ctx.analyst_session is not None
+    cookie_name = ctx.config.auth.session_cookie_name
     matches = select_target_cookies(ctx.analyst_session.raw_set_cookie_headers, cookie_name)
     if not matches:
-        return CheckResult(
-            check_id="WEB-003",
-            title="Session cookie HttpOnly",
+        return None, CheckResult(
+            check_id=check_id,
+            title=title,
             resource=resource,
             auth_context="analyst",
             status="inconclusive",
@@ -61,8 +59,20 @@ def check_web_003_cookie_httponly(ctx: "ScanContext") -> CheckResult:
             ),
             remediation="",
         )
+    return matches, None
 
-    # Check every active matching header; fail if any non-deletion session cookie lacks HttpOnly.
+
+def check_web_003_cookie_httponly(ctx: "ScanContext") -> CheckResult:
+    """WEB-003: Verify the configured session cookie sets HttpOnly."""
+    resource = ctx.config.paths.login_path
+    cookie_name = ctx.config.auth.session_cookie_name
+    secrets = ctx.config.secrets()
+
+    matches, err = _load_target_session_cookies(ctx, "WEB-003", "Session cookie HttpOnly", resource)
+    if err is not None:
+        return err
+    assert matches is not None
+
     weak = [c for c in matches if not c.httponly]
     target_cookie = weak[-1] if weak else matches[-1]
     evidence = redact_text(target_cookie.redacted(), secrets, max_length=300)
@@ -79,10 +89,7 @@ def check_web_003_cookie_httponly(ctx: "ScanContext") -> CheckResult:
             auth_context="analyst",
             status="pass",
             evidence=evidence,
-            explanation=(
-                f"Configured session cookie '{cookie_name}' includes the HttpOnly attribute "
-                f"(unrelated cookies ignored). {limit_note}"
-            ),
+            explanation=f"Configured session cookie '{cookie_name}' includes the HttpOnly attribute (unrelated cookies ignored). {limit_note}",
             remediation="",
         )
 
@@ -93,13 +100,8 @@ def check_web_003_cookie_httponly(ctx: "ScanContext") -> CheckResult:
         auth_context="analyst",
         status="fail",
         evidence=evidence,
-        explanation=(
-            f"Configured session cookie '{cookie_name}' is missing the HttpOnly attribute "
-            f"(unrelated cookies ignored). {limit_note}"
-        ),
-        remediation=(
-            f"Add the 'HttpOnly' flag to the Set-Cookie header for '{cookie_name}'."
-        ),
+        explanation=f"Configured session cookie '{cookie_name}' is missing the HttpOnly attribute (unrelated cookies ignored). {limit_note}",
+        remediation=f"Add the 'HttpOnly' flag to the Set-Cookie header for '{cookie_name}'.",
         severity="medium",
         rationale=(
             "Without HttpOnly, client-side JavaScript can read the session cookie via "
@@ -114,26 +116,10 @@ def check_web_004_cookie_samesite(ctx: "ScanContext") -> CheckResult:
     cookie_name = ctx.config.auth.session_cookie_name
     secrets = ctx.config.secrets()
 
-    missing = _require_analyst_session(ctx, "WEB-004", "Session cookie SameSite", resource)
-    if missing is not None:
-        return missing
-
-    assert ctx.analyst_session is not None
-    matches = select_target_cookies(ctx.analyst_session.raw_set_cookie_headers, cookie_name)
-    if not matches:
-        return CheckResult(
-            check_id="WEB-004",
-            title="Session cookie SameSite",
-            resource=resource,
-            auth_context="analyst",
-            status="inconclusive",
-            evidence="",
-            explanation=(
-                f"Login verified via {ctx.config.paths.whoami_path}, but no active "
-                f"Set-Cookie header for '{cookie_name}' was observed on the login response."
-            ),
-            remediation="",
-        )
+    matches, err = _load_target_session_cookies(ctx, "WEB-004", "Session cookie SameSite", resource)
+    if err is not None:
+        return err
+    assert matches is not None
 
     limit_note = (
         "Limits: SameSite=Lax still sends cookies on top-level cross-site safe GET "
@@ -144,7 +130,6 @@ def check_web_004_cookie_samesite(ctx: "ScanContext") -> CheckResult:
         "prefixes are outside required scope."
     )
 
-    # Reject if any active matching cookie omits SameSite or sets an unsafe value.
     failing_reasons: list[tuple[str, str]] = []
     chosen = matches[-1]
     for cookie in matches:
@@ -162,9 +147,7 @@ def check_web_004_cookie_samesite(ctx: "ScanContext") -> CheckResult:
         elif cookie.samesite.lower() not in {"lax", "strict"}:
             chosen = cookie
             val = cookie.samesite or "<empty>"
-            extra = ""
-            if val.lower() == "none" and not cookie.secure:
-                extra = " (and lacks Secure)"
+            extra = " (and lacks Secure)" if val.lower() == "none" and not cookie.secure else ""
             failing_reasons.append(
                 (f"SameSite={val}", f"SameSite={val}{extra} does not satisfy policy requiring Lax or Strict")
             )
@@ -180,10 +163,7 @@ def check_web_004_cookie_samesite(ctx: "ScanContext") -> CheckResult:
             auth_context="analyst",
             status="pass",
             evidence=redacted_cookie,
-            explanation=(
-                f"Configured session cookie '{cookie_name}' explicitly declares "
-                f"SameSite={observed_val} (unrelated cookies ignored). {limit_note}"
-            ),
+            explanation=f"Configured session cookie '{cookie_name}' explicitly declares SameSite={observed_val} (unrelated cookies ignored). {limit_note}",
             remediation="",
         )
 
@@ -195,10 +175,7 @@ def check_web_004_cookie_samesite(ctx: "ScanContext") -> CheckResult:
         auth_context="analyst",
         status="fail",
         evidence=f"{obs_label}; {redacted_cookie}",
-        explanation=(
-            f"Configured session cookie '{cookie_name}' failed lab policy: {reason}. "
-            f"Do not rely on varying browser defaults. {limit_note}"
-        ),
+        explanation=f"Configured session cookie '{cookie_name}' failed lab policy: {reason}. Do not rely on varying browser defaults. {limit_note}",
         remediation=(
             f"Explicitly set 'SameSite=Lax' or 'SameSite=Strict' on '{cookie_name}' "
             "(prefer 'Strict' where UX allows). Pair with CSRF tokens for state-changing requests."
@@ -216,9 +193,7 @@ def check_web_006_role_enforcement(ctx: "ScanContext") -> CheckResult:
     """WEB-006: Verify admin can access /admin AND analyst is denied access."""
     resource = ctx.config.paths.admin_path
     secrets = ctx.config.secrets()
-
-    admin_sess = ctx.admin_session
-    analyst_sess = ctx.analyst_session
+    admin_sess, analyst_sess = ctx.admin_session, ctx.analyst_session
 
     if (
         admin_sess is None
@@ -228,7 +203,7 @@ def check_web_006_role_enforcement(ctx: "ScanContext") -> CheckResult:
         or not analyst_sess.verified
         or ctx.analyst_client is None
     ):
-        reasons: list[str] = []
+        reasons = []
         if admin_sess is None or not admin_sess.verified:
             reasons.append(f"admin: {admin_sess.reason if admin_sess else 'not initialized'}")
         if analyst_sess is None or not analyst_sess.verified:
@@ -247,32 +222,19 @@ def check_web_006_role_enforcement(ctx: "ScanContext") -> CheckResult:
             remediation="",
         )
 
-    # Step 1: Verify the administrator baseline can access the synthetic restricted record.
-    try:
-        admin_resp = ctx.admin_client.get(resource, follow_redirects=False)
-    except SafeHttpError as exc:
-        return CheckResult(
-            check_id="WEB-006",
-            title="Role enforcement",
-            resource=resource,
-            auth_context="admin",
-            status="error",
-            evidence="",
-            explanation=redact_text(f"Admin baseline request to {resource} failed: {exc}", secrets),
-            remediation="",
-        )
-
-    if admin_resp.status_code == 404:
-        return CheckResult(
-            check_id="WEB-006",
-            title="Role enforcement",
-            resource=resource,
-            auth_context="admin",
-            status="error",
-            evidence="admin=HTTP 404",
-            explanation=f"Resource '{resource}' was not found (HTTP 404); coverage gap recorded.",
-            remediation="",
-        )
+    admin_resp, err = fetch_or_error(
+        lambda path: ctx.admin_client.get(path, follow_redirects=False),  # type: ignore[union-attr]
+        check_id="WEB-006",
+        title="Role enforcement",
+        resource=resource,
+        auth_context="admin",
+        secrets=secrets,
+        error_prefix="Admin baseline request to",
+        not_found_evidence="admin=HTTP 404",
+    )
+    if err is not None:
+        return err
+    assert admin_resp is not None
 
     admin_has_record, admin_match = _matches_indicator(
         admin_resp.text,
@@ -294,19 +256,16 @@ def check_web_006_role_enforcement(ctx: "ScanContext") -> CheckResult:
             remediation="",
         )
 
-    # Step 2: Probe the same resource using the separate lower-privilege analyst session.
     try:
         analyst_resp = ctx.analyst_client.get(resource, follow_redirects=False)
     except SafeHttpError as exc:
-        return CheckResult(
-            check_id="WEB-006",
-            title="Role enforcement",
-            resource=resource,
-            auth_context="admin",
-            status="error",
+        return error_result(
+            "WEB-006",
+            "Role enforcement",
+            resource,
+            "admin",
+            redact_text(f"Analyst probe request to {resource} failed: {exc}", secrets),
             evidence=f"admin=HTTP 200 ({admin_match}); analyst=request error",
-            explanation=redact_text(f"Analyst probe request to {resource} failed: {exc}", secrets),
-            remediation="",
         )
 
     if analyst_resp.status_code in (401, 403):
@@ -332,15 +291,13 @@ def check_web_006_role_enforcement(ctx: "ScanContext") -> CheckResult:
             )
             dest = urlsplit(resolved).path
         except SafeHttpError:
-            return CheckResult(
-                check_id="WEB-006",
-                title="Role enforcement",
-                resource=resource,
-                auth_context="admin",
-                status="error",
+            return error_result(
+                "WEB-006",
+                "Role enforcement",
+                resource,
+                "admin",
+                "Analyst probe redirected outside authorized origin; redirect blocked.",
                 evidence=f"admin=HTTP 200 ({admin_match}); analyst=blocked cross-origin redirect",
-                explanation="Analyst probe redirected outside authorized origin; redirect blocked.",
-                remediation="",
             )
         if _normalize_path_for_compare(dest) == _normalize_path_for_compare(
             ctx.config.paths.login_path
@@ -369,10 +326,7 @@ def check_web_006_role_enforcement(ctx: "ScanContext") -> CheckResult:
                 resource=resource,
                 auth_context="admin",
                 status="fail",
-                evidence=(
-                    f"admin=HTTP 200 ({admin_match}); "
-                    f"analyst=HTTP 200 ({analyst_match})"
-                ),
+                evidence=f"admin=HTTP 200 ({admin_match}); analyst=HTTP 200 ({analyst_match})",
                 explanation=(
                     "Privilege escalation confirmed: both administrator and analyst sessions "
                     "received the administrator-only synthetic record. Note: auth_context='admin' "
@@ -395,10 +349,7 @@ def check_web_006_role_enforcement(ctx: "ScanContext") -> CheckResult:
         resource=resource,
         auth_context="admin",
         status="inconclusive",
-        evidence=(
-            f"admin=HTTP 200 ({admin_match}); "
-            f"analyst=HTTP {analyst_resp.status_code} (ambiguous response)"
-        ),
+        evidence=f"admin=HTTP 200 ({admin_match}); analyst=HTTP {analyst_resp.status_code} (ambiguous response)",
         explanation=(
             "Administrator accessed the record, but the analyst response neither denied "
             "access explicitly nor returned the restricted record indicator."
@@ -415,33 +366,20 @@ def check_web_007_sensitive_caching(ctx: "ScanContext") -> CheckResult:
     missing = _require_analyst_session(ctx, "WEB-007", "Sensitive response caching", resource)
     if missing is not None:
         return missing
-
     assert ctx.analyst_client is not None
-    try:
-        resp = ctx.analyst_client.get(resource, follow_redirects=True)
-    except SafeHttpError as exc:
-        return CheckResult(
-            check_id="WEB-007",
-            title="Sensitive response caching",
-            resource=resource,
-            auth_context="analyst",
-            status="error",
-            evidence="",
-            explanation=redact_text(f"Authenticated request to {resource} failed: {exc}", secrets),
-            remediation="",
-        )
 
-    if resp.status_code == 404:
-        return CheckResult(
-            check_id="WEB-007",
-            title="Sensitive response caching",
-            resource=resource,
-            auth_context="analyst",
-            status="error",
-            evidence="HTTP 404",
-            explanation=f"Resource '{resource}' was not found (HTTP 404); coverage gap recorded.",
-            remediation="",
-        )
+    resp, err = fetch_or_error(
+        lambda path: ctx.analyst_client.get(path, follow_redirects=True),  # type: ignore[union-attr]
+        check_id="WEB-007",
+        title="Sensitive response caching",
+        resource=resource,
+        auth_context="analyst",
+        secrets=secrets,
+        error_prefix="Authenticated request to",
+    )
+    if err is not None:
+        return err
+    assert resp is not None
 
     if resp.status_code in (401, 403):
         return CheckResult(
@@ -451,10 +389,7 @@ def check_web_007_sensitive_caching(ctx: "ScanContext") -> CheckResult:
             auth_context="analyst",
             status="inconclusive",
             evidence=f"HTTP {resp.status_code}",
-            explanation=(
-                f"Verified analyst session was unexpectedly denied access (HTTP {resp.status_code}) "
-                f"to '{resource}'."
-            ),
+            explanation=f"Verified analyst session was unexpectedly denied access (HTTP {resp.status_code}) to '{resource}'.",
             remediation="",
         )
 

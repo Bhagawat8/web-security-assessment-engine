@@ -11,6 +11,7 @@ from ..http_client import SafeHttpError
 from ..models import CheckResult
 from ..parsers import analyze_content_type_options, analyze_framing_protection
 from ..redaction import redact_text
+from .common import error_result, fetch_or_error
 
 if TYPE_CHECKING:
     from . import ScanContext
@@ -58,20 +59,17 @@ def _matches_indicator(body_text: str, json_key: str, text_indicator: str) -> tu
     except (ValueError, TypeError):
         parsed = None
 
-    if parsed is not None:
-        if json_key:
-            found, value = _contains_json_key_recursive(parsed, json_key)
-            # Treat None, empty string/container, False, and 0 as non-exposure.
-            if found and bool(value):
-                return True, f"JSON field '{json_key}' present"
-            # Avoid false positives on JSON error payloads that merely mention the indicator
-            # in prose (e.g. {"error": "login_required", "message": "Synthetic profile required"}).
-            if isinstance(parsed, dict) and "error" in parsed and not found:
-                return False, ""
+    if parsed is not None and json_key:
+        found, value = _contains_json_key_recursive(parsed, json_key)
+        # Treat None, empty string/container, False, and 0 as non-exposure.
+        if found and bool(value):
+            return True, f"JSON field '{json_key}' present"
+        # Avoid false positives on JSON error payloads mentioning the indicator in prose.
+        if isinstance(parsed, dict) and "error" in parsed and not found:
+            return False, ""
 
     if text_indicator and text_indicator in body_text:
         return True, f"configured marker '{text_indicator}' present"
-
     return False, ""
 
 
@@ -80,43 +78,18 @@ def check_web_001_framing_protection(ctx: "ScanContext") -> CheckResult:
     resource = ctx.config.paths.catalog_path
     secrets = ctx.config.secrets()
 
-    try:
-        resp = ctx.fetch_public_cached(resource)
-    except SafeHttpError as exc:
-        return CheckResult(
-            check_id="WEB-001",
-            title="Framing protection",
-            resource=resource,
-            auth_context="public",
-            status="error",
-            evidence="",
-            explanation=redact_text(f"Failed to fetch {resource}: {exc}", secrets),
-            remediation="",
-        )
-
-    if resp.status_code == 404:
-        return CheckResult(
-            check_id="WEB-001",
-            title="Framing protection",
-            resource=resource,
-            auth_context="public",
-            status="error",
-            evidence="HTTP 404",
-            explanation=f"Resource '{resource}' was not found (HTTP 404); coverage gap recorded.",
-            remediation="",
-        )
-
-    if resp.status_code >= 500:
-        return CheckResult(
-            check_id="WEB-001",
-            title="Framing protection",
-            resource=resource,
-            auth_context="public",
-            status="error",
-            evidence=f"HTTP {resp.status_code}",
-            explanation=f"Resource '{resource}' returned server error HTTP {resp.status_code}.",
-            remediation="",
-        )
+    resp, err = fetch_or_error(
+        ctx.fetch_public_cached,
+        check_id="WEB-001",
+        title="Framing protection",
+        resource=resource,
+        auth_context="public",
+        secrets=secrets,
+        treat_5xx_as_error=True,
+    )
+    if err is not None:
+        return err
+    assert resp is not None
 
     media_type = _base_media_type(resp.content_type)
     if media_type and media_type not in _HTML_MEDIA_TYPES:
@@ -127,9 +100,7 @@ def check_web_001_framing_protection(ctx: "ScanContext") -> CheckResult:
             auth_context="public",
             status="not_applicable",
             evidence=f"HTTP {resp.status_code}; Content-Type: {redact_text(resp.content_type, secrets, max_length=120)}",
-            explanation=(
-                f"Framing protection headers apply to renderable HTML pages, not '{media_type}' responses."
-            ),
+            explanation=f"Framing protection headers apply to renderable HTML pages, not '{media_type}' responses.",
             remediation="",
         )
 
@@ -194,43 +165,18 @@ def check_web_002_mime_sniffing(ctx: "ScanContext") -> CheckResult:
     resource = ctx.config.paths.catalog_path
     secrets = ctx.config.secrets()
 
-    try:
-        resp = ctx.fetch_public_cached(resource)
-    except SafeHttpError as exc:
-        return CheckResult(
-            check_id="WEB-002",
-            title="MIME sniffing protection",
-            resource=resource,
-            auth_context="public",
-            status="error",
-            evidence="",
-            explanation=redact_text(f"Failed to fetch {resource}: {exc}", secrets),
-            remediation="",
-        )
-
-    if resp.status_code == 404:
-        return CheckResult(
-            check_id="WEB-002",
-            title="MIME sniffing protection",
-            resource=resource,
-            auth_context="public",
-            status="error",
-            evidence="HTTP 404",
-            explanation=f"Resource '{resource}' was not found (HTTP 404); coverage gap recorded.",
-            remediation="",
-        )
-
-    if resp.status_code >= 500:
-        return CheckResult(
-            check_id="WEB-002",
-            title="MIME sniffing protection",
-            resource=resource,
-            auth_context="public",
-            status="error",
-            evidence=f"HTTP {resp.status_code}",
-            explanation=f"Resource '{resource}' returned server error HTTP {resp.status_code}.",
-            remediation="",
-        )
+    resp, err = fetch_or_error(
+        ctx.fetch_public_cached,
+        check_id="WEB-002",
+        title="MIME sniffing protection",
+        resource=resource,
+        auth_context="public",
+        secrets=secrets,
+        treat_5xx_as_error=True,
+    )
+    if err is not None:
+        return err
+    assert resp is not None
 
     media_type = _base_media_type(resp.content_type)
     if resp.status_code in (401, 403) and (not media_type or media_type in _HTML_MEDIA_TYPES):
@@ -273,7 +219,7 @@ def check_web_002_mime_sniffing(ctx: "ScanContext") -> CheckResult:
         auth_context="public",
         status="fail",
         evidence=safe_evidence,
-        explanation=f"{analysis.summary}",
+        explanation=analysis.summary,
         remediation=(
             "Return 'X-Content-Type-Options: nosniff' on HTTP responses and ensure "
             "each response carries an accurate Content-Type header."
@@ -291,31 +237,17 @@ def check_web_005_auth_enforcement(ctx: "ScanContext") -> CheckResult:
     resource = ctx.config.paths.profile_path
     secrets = ctx.config.secrets()
 
-    try:
-        resp = ctx.public_client.get(resource, follow_redirects=False)
-    except SafeHttpError as exc:
-        return CheckResult(
-            check_id="WEB-005",
-            title="Authentication enforcement",
-            resource=resource,
-            auth_context="public",
-            status="error",
-            evidence="",
-            explanation=redact_text(f"Failed to fetch {resource}: {exc}", secrets),
-            remediation="",
-        )
-
-    if resp.status_code == 404:
-        return CheckResult(
-            check_id="WEB-005",
-            title="Authentication enforcement",
-            resource=resource,
-            auth_context="public",
-            status="error",
-            evidence="HTTP 404",
-            explanation=f"Resource '{resource}' was not found (HTTP 404); coverage gap recorded.",
-            remediation="",
-        )
+    resp, err = fetch_or_error(
+        lambda path: ctx.public_client.get(path, follow_redirects=False),
+        check_id="WEB-005",
+        title="Authentication enforcement",
+        resource=resource,
+        auth_context="public",
+        secrets=secrets,
+    )
+    if err is not None:
+        return err
+    assert resp is not None
 
     if resp.status_code in (401, 403):
         return CheckResult(
@@ -330,23 +262,19 @@ def check_web_005_auth_enforcement(ctx: "ScanContext") -> CheckResult:
         )
 
     if resp.status_code in (301, 302, 303, 307, 308) and resp.location:
-        # Inspect redirect target without following off-origin.
-        loc = resp.location.strip()
         try:
-            resolved = ctx.public_client.resolve_and_assert_origin(loc, base_url=resp.url)
+            resolved = ctx.public_client.resolve_and_assert_origin(
+                resp.location.strip(), base_url=resp.url
+            )
             dest_path = urlsplit(resolved).path
         except SafeHttpError:
-            return CheckResult(
-                check_id="WEB-005",
-                title="Authentication enforcement",
-                resource=resource,
-                auth_context="public",
-                status="error",
+            return error_result(
+                "WEB-005",
+                "Authentication enforcement",
+                resource,
+                "public",
+                "Unauthenticated request redirected outside authorized origin; redirect blocked.",
                 evidence=redact_text(f"HTTP {resp.status_code}; blocked cross-origin redirect", secrets),
-                explanation=(
-                    f"Unauthenticated request redirected outside authorized origin; redirect blocked."
-                ),
-                remediation="",
             )
 
         if _normalize_path_for_compare(dest_path) == _normalize_path_for_compare(
@@ -391,10 +319,7 @@ def check_web_005_auth_enforcement(ctx: "ScanContext") -> CheckResult:
                 auth_context="public",
                 status="fail",
                 evidence=f"HTTP 200; protected profile exposed ({reason})",
-                explanation=(
-                    "An unauthenticated request received HTTP 200 containing the protected "
-                    "synthetic profile data."
-                ),
+                explanation="An unauthenticated request received HTTP 200 containing the protected synthetic profile data.",
                 remediation=(
                     "Enforce server-side authentication on the protected resource and return "
                     "HTTP 401/403 (or redirect to the login page) for unauthenticated requests."
@@ -426,10 +351,7 @@ def check_web_005_auth_enforcement(ctx: "ScanContext") -> CheckResult:
         auth_context="public",
         status="inconclusive",
         evidence=f"HTTP {resp.status_code}",
-        explanation=(
-            f"Unexpected status HTTP {resp.status_code} did not conclusively establish "
-            "denial or exposure."
-        ),
+        explanation=f"Unexpected status HTTP {resp.status_code} did not conclusively establish denial or exposure.",
         remediation="",
     )
 
@@ -440,36 +362,21 @@ def check_web_008_diagnostic_disclosure(ctx: "ScanContext") -> CheckResult:
     field_name = ctx.config.indicators.diagnostic_field
     secrets = ctx.config.secrets()
 
-    try:
-        resp = ctx.public_client.get(resource, follow_redirects=True)
-    except SafeHttpError as exc:
-        return CheckResult(
-            check_id="WEB-008",
-            title="Diagnostic disclosure",
-            resource=resource,
-            auth_context="public",
-            status="error",
-            evidence="",
-            explanation=redact_text(f"Failed to fetch {resource}: {exc}", secrets),
-            remediation="",
-        )
-
-    if resp.status_code == 404:
-        return CheckResult(
-            check_id="WEB-008",
-            title="Diagnostic disclosure",
-            resource=resource,
-            auth_context="public",
-            status="error",
-            evidence="HTTP 404",
-            explanation=f"Resource '{resource}' was not found (HTTP 404); coverage gap recorded.",
-            remediation="",
-        )
+    resp, err = fetch_or_error(
+        lambda path: ctx.public_client.get(path, follow_redirects=True),
+        check_id="WEB-008",
+        title="Diagnostic disclosure",
+        resource=resource,
+        auth_context="public",
+        secrets=secrets,
+    )
+    if err is not None:
+        return err
+    assert resp is not None
 
     body = resp.text
-    parsed_json: Any | None = None
     try:
-        parsed_json = json.loads(body)
+        parsed_json: Any | None = json.loads(body)
     except (ValueError, TypeError):
         parsed_json = None
 
@@ -513,9 +420,7 @@ def check_web_008_diagnostic_disclosure(ctx: "ScanContext") -> CheckResult:
             remediation="",
         )
 
-    # Non-JSON response fallback (WSTG 4.8.1: errors may appear in HTML or text bodies).
-    # Match structured key/value or tag patterns to avoid false positives on generic prose
-    # (e.g., "debug_trace is disabled").
+    # Non-JSON fallback: match structured key/value or tag forms (avoid prose false positives).
     pattern = re.compile(
         rf'(?:["\']?{re.escape(field_name)}["\']?\s*[:=]|<{re.escape(field_name)}[\s>/])',
         re.IGNORECASE,
@@ -550,9 +455,6 @@ def check_web_008_diagnostic_disclosure(ctx: "ScanContext") -> CheckResult:
         auth_context="public",
         status="pass",
         evidence=f"HTTP {resp.status_code}; no '{field_name}' marker observed",
-        explanation=(
-            f"Response did not expose '{field_name}'. HTTP 500 alone does not establish "
-            "diagnostic disclosure."
-        ),
+        explanation=f"Response did not expose '{field_name}'. HTTP 500 alone does not establish diagnostic disclosure.",
         remediation="",
     )

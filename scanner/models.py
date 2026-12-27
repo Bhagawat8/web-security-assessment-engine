@@ -290,6 +290,98 @@ class CheckIndicators:
         }
 
 
+def _extract_nested_dict(data: dict[str, Any], key: str, errors: dict[str, str]) -> dict[str, Any]:
+    raw_obj = data.get(key)
+    if raw_obj is not None and not isinstance(raw_obj, dict):
+        errors[key] = f"{key} must be a JSON object"
+        return {}
+    return raw_obj or {}
+
+
+def _parse_paths(data: dict[str, Any], errors: dict[str, str]) -> ResourcePaths:
+    paths_src = _extract_nested_dict(data, "paths", errors)
+    defaults = ResourcePaths()
+    validated: dict[str, str] = {}
+    for attr in (
+        "catalog_path",
+        "login_path",
+        "whoami_path",
+        "profile_path",
+        "admin_path",
+        "diagnostics_path",
+    ):
+        raw_val = paths_src.get(attr, data.get(attr, getattr(defaults, attr)))
+        try:
+            validated[attr] = normalize_resource_path(
+                str(raw_val) if raw_val is not None else "", attr
+            )
+        except ValueError as exc:
+            errors[attr] = str(exc)
+    return ResourcePaths(**validated)
+
+
+def _parse_auth(data: dict[str, Any], errors: dict[str, str]) -> AuthSettings:
+    auth_src = _extract_nested_dict(data, "auth", errors)
+    defaults = AuthSettings()
+
+    def _get(key: str, *, allow_empty: bool = False) -> str:
+        val = auth_src.get(key, data.get(key, getattr(defaults, key)))
+        if val is None:
+            return ""
+        text = str(val)
+        return text if allow_empty else text.strip()
+
+    parsed = AuthSettings(
+        username_field=_get("username_field"),
+        password_field=_get("password_field"),
+        session_cookie_name=_get("session_cookie_name"),
+        login_success_key=_get("login_success_key", allow_empty=True).strip(),
+        whoami_role_key=_get("whoami_role_key"),
+        analyst_username=_get("analyst_username", allow_empty=True).strip(),
+        analyst_password=_get("analyst_password", allow_empty=True),
+        analyst_role=_get("analyst_role"),
+        admin_username=_get("admin_username", allow_empty=True).strip(),
+        admin_password=_get("admin_password", allow_empty=True),
+        admin_role=_get("admin_role"),
+    )
+    for fname in ("username_field", "password_field", "whoami_role_key"):
+        if not _SAFE_FIELD_NAME_RE.fullmatch(getattr(parsed, fname)):
+            errors[fname] = f"{fname} must be 1-64 characters (letters, digits, _, -, .)"
+    if parsed.login_success_key and not _SAFE_FIELD_NAME_RE.fullmatch(parsed.login_success_key):
+        errors["login_success_key"] = "login_success_key must be empty or 1-64 valid characters"
+    if not _SAFE_COOKIE_NAME_RE.fullmatch(parsed.session_cookie_name):
+        errors["session_cookie_name"] = "Invalid HTTP cookie name"
+    for rname in ("analyst_role", "admin_role"):
+        rval = getattr(parsed, rname)
+        if not rval or _CONTROL_CHARS_RE.search(rval):
+            errors[rname] = f"{rname} must be a non-empty valid string"
+    return parsed
+
+
+def _parse_indicators(data: dict[str, Any], errors: dict[str, str]) -> CheckIndicators:
+    ind_src = _extract_nested_dict(data, "indicators", errors)
+    defaults = CheckIndicators()
+
+    def _get(key: str) -> str:
+        val = ind_src.get(key, data.get(key, getattr(defaults, key)))
+        return "" if val is None else str(val).strip()
+
+    parsed = CheckIndicators(
+        profile_indicator=_get("profile_indicator"),
+        profile_json_key=_get("profile_json_key"),
+        admin_indicator=_get("admin_indicator"),
+        admin_json_key=_get("admin_json_key"),
+        diagnostic_field=_get("diagnostic_field"),
+    )
+    if not parsed.diagnostic_field or _CONTROL_CHARS_RE.search(parsed.diagnostic_field):
+        errors["diagnostic_field"] = "diagnostic_field must be non-empty"
+    if not parsed.profile_indicator and not parsed.profile_json_key:
+        errors["profile_indicator"] = "Provide profile_indicator or profile_json_key"
+    if not parsed.admin_indicator and not parsed.admin_json_key:
+        errors["admin_indicator"] = "Provide admin_indicator or admin_json_key"
+    return parsed
+
+
 @dataclass(frozen=True)
 class ScanConfig:
     """Validated immutable configuration for a single security scan run."""
@@ -305,11 +397,7 @@ class ScanConfig:
 
     def secrets(self) -> tuple[str, ...]:
         """Return non-empty secret strings that must never be logged or exported."""
-        found: list[str] = []
-        for candidate in (self.auth.analyst_password, self.auth.admin_password):
-            if candidate:
-                found.append(candidate)
-        return tuple(found)
+        return tuple(p for p in (self.auth.analyst_password, self.auth.admin_password) if p)
 
     def to_safe_dict(self) -> dict[str, Any]:
         """Return config metadata with passwords completely stripped."""
@@ -336,8 +424,6 @@ class ScanConfig:
             raise ValidationError({"body": "Configuration payload must be a JSON object"})
 
         errors: dict[str, str] = {}
-
-        # Origin
         raw_origin = data.get("target_origin", "http://127.0.0.1:8081")
         target_origin = ""
         try:
@@ -349,7 +435,6 @@ class ScanConfig:
         except ValueError as exc:
             errors["target_origin"] = str(exc)
 
-        # Mode
         raw_mode = str(data.get("mode", "full")).strip().lower()
         mode: ScanMode = "full"
         if raw_mode not in VALID_MODES:
@@ -357,7 +442,6 @@ class ScanConfig:
         else:
             mode = raw_mode  # type: ignore[assignment]
 
-        # Timeout & redirect cap
         timeout_seconds = DEFAULT_TIMEOUT_SECONDS
         try:
             timeout_seconds = _parse_float(
@@ -382,106 +466,9 @@ class ScanConfig:
         except ValueError as exc:
             errors["max_redirects"] = str(exc)
 
-        # Paths (accept nested "paths" dict OR flat keys; reject non-dict nested values)
-        raw_paths_obj = data.get("paths")
-        if raw_paths_obj is not None and not isinstance(raw_paths_obj, dict):
-            errors["paths"] = "paths must be a JSON object"
-            paths_src: dict[str, Any] = {}
-        else:
-            paths_src = raw_paths_obj or {}
-        path_defaults = ResourcePaths()
-        validated_paths: dict[str, str] = {}
-        for attr in (
-            "catalog_path",
-            "login_path",
-            "whoami_path",
-            "profile_path",
-            "admin_path",
-            "diagnostics_path",
-        ):
-            raw_val = paths_src.get(attr, data.get(attr, getattr(path_defaults, attr)))
-            try:
-                validated_paths[attr] = normalize_resource_path(
-                    str(raw_val) if raw_val is not None else "", attr
-                )
-            except ValueError as exc:
-                errors[attr] = str(exc)
-
-        # Auth settings (accept nested "auth" dict OR flat keys; reject non-dict nested values)
-        raw_auth_obj = data.get("auth")
-        if raw_auth_obj is not None and not isinstance(raw_auth_obj, dict):
-            errors["auth"] = "auth must be a JSON object"
-            auth_src: dict[str, Any] = {}
-        else:
-            auth_src = raw_auth_obj or {}
-        auth_defaults = AuthSettings()
-
-        def _get_auth_str(key: str, *, allow_empty: bool = False) -> str:
-            val = auth_src.get(key, data.get(key, getattr(auth_defaults, key)))
-            if val is None:
-                return ""
-            s = str(val)
-            if allow_empty:
-                return s
-            return s.strip()
-
-        username_field = _get_auth_str("username_field")
-        password_field = _get_auth_str("password_field")
-        session_cookie_name = _get_auth_str("session_cookie_name")
-        login_success_key = _get_auth_str("login_success_key", allow_empty=True).strip()
-        whoami_role_key = _get_auth_str("whoami_role_key")
-        analyst_username = _get_auth_str("analyst_username", allow_empty=True).strip()
-        analyst_password = _get_auth_str("analyst_password", allow_empty=True)
-        analyst_role = _get_auth_str("analyst_role")
-        admin_username = _get_auth_str("admin_username", allow_empty=True).strip()
-        admin_password = _get_auth_str("admin_password", allow_empty=True)
-        admin_role = _get_auth_str("admin_role")
-
-        for fname, fval in (
-            ("username_field", username_field),
-            ("password_field", password_field),
-            ("whoami_role_key", whoami_role_key),
-        ):
-            if not _SAFE_FIELD_NAME_RE.fullmatch(fval):
-                errors[fname] = f"{fname} must be 1-64 characters (letters, digits, _, -, .)"
-
-        if login_success_key and not _SAFE_FIELD_NAME_RE.fullmatch(login_success_key):
-            errors["login_success_key"] = (
-                "login_success_key must be empty or 1-64 valid characters"
-            )
-
-        if not _SAFE_COOKIE_NAME_RE.fullmatch(session_cookie_name):
-            errors["session_cookie_name"] = "Invalid HTTP cookie name"
-
-        for rname, rval in (("analyst_role", analyst_role), ("admin_role", admin_role)):
-            if not rval or _CONTROL_CHARS_RE.search(rval):
-                errors[rname] = f"{rname} must be a non-empty valid string"
-
-        # Indicators (accept nested "indicators" dict OR flat keys; reject non-dict nested values)
-        raw_ind_obj = data.get("indicators")
-        if raw_ind_obj is not None and not isinstance(raw_ind_obj, dict):
-            errors["indicators"] = "indicators must be a JSON object"
-            ind_src: dict[str, Any] = {}
-        else:
-            ind_src = raw_ind_obj or {}
-        ind_defaults = CheckIndicators()
-
-        def _get_ind_str(key: str) -> str:
-            val = ind_src.get(key, data.get(key, getattr(ind_defaults, key)))
-            return "" if val is None else str(val).strip()
-
-        profile_indicator = _get_ind_str("profile_indicator")
-        profile_json_key = _get_ind_str("profile_json_key")
-        admin_indicator = _get_ind_str("admin_indicator")
-        admin_json_key = _get_ind_str("admin_json_key")
-        diagnostic_field = _get_ind_str("diagnostic_field")
-
-        if not diagnostic_field or _CONTROL_CHARS_RE.search(diagnostic_field):
-            errors["diagnostic_field"] = "diagnostic_field must be non-empty"
-        if not profile_indicator and not profile_json_key:
-            errors["profile_indicator"] = "Provide profile_indicator or profile_json_key"
-        if not admin_indicator and not admin_json_key:
-            errors["admin_indicator"] = "Provide admin_indicator or admin_json_key"
+        paths = _parse_paths(data, errors)
+        auth = _parse_auth(data, errors)
+        indicators = _parse_indicators(data, errors)
 
         if errors:
             raise ValidationError(errors)
@@ -491,27 +478,9 @@ class ScanConfig:
             mode=mode,
             timeout_seconds=timeout_seconds,
             max_redirects=max_redirects,
-            paths=ResourcePaths(**validated_paths),
-            auth=AuthSettings(
-                username_field=username_field,
-                password_field=password_field,
-                session_cookie_name=session_cookie_name,
-                login_success_key=login_success_key,
-                whoami_role_key=whoami_role_key,
-                analyst_username=analyst_username,
-                analyst_password=analyst_password,
-                analyst_role=analyst_role,
-                admin_username=admin_username,
-                admin_password=admin_password,
-                admin_role=admin_role,
-            ),
-            indicators=CheckIndicators(
-                profile_indicator=profile_indicator,
-                profile_json_key=profile_json_key,
-                admin_indicator=admin_indicator,
-                admin_json_key=admin_json_key,
-                diagnostic_field=diagnostic_field,
-            ),
+            paths=paths,
+            auth=auth,
+            indicators=indicators,
             allow_non_loopback=allow_non_loopback,
         )
 

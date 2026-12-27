@@ -132,15 +132,24 @@ def test_api_sync_scan_contract_and_downloads() -> None:
     assert ui_resp.status_code == 200
     assert scan_id in ui_resp.get_data(as_text=True)
 
-    # HTML download
+    # HTML download (independently recompute SHA-256 of rendered <style> block)
+    import base64
+    import hashlib
+
     html_resp = client.get(f"/api/scans/{scan_id}/report.html")
     assert html_resp.status_code == 200
     assert "attachment" in html_resp.headers["Content-Disposition"]
-    report_csp = html_resp.headers["Content-Security-Policy"]
-    assert "default-src 'none'" in report_csp
-    assert "style-src 'sha256-" in report_csp
-    assert "unsafe-inline" not in report_csp
     html_text = html_resp.get_data(as_text=True)
+    style_match = re.search(r"<style>(.*?)</style>", html_text, re.DOTALL | re.IGNORECASE)
+    assert style_match is not None
+    expected_hash = base64.b64encode(
+        hashlib.sha256(style_match.group(1).encode("utf-8")).digest()
+    ).decode("ascii")
+    report_csp = html_resp.headers["Content-Security-Policy"]
+    assert report_csp == (
+        f"default-src 'none'; style-src 'sha256-{expected_hash}'; frame-ancestors 'none'"
+    )
+    assert "unsafe-inline" not in report_csp
     assert "WEB-003" in html_text
     assert "analyst-lab" not in html_text
     assert "tok-analyst-secret-value-999" not in html_text
