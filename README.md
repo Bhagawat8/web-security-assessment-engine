@@ -1,5 +1,7 @@
 # SecOps Web Application Security Assessment Engine
 
+[![CI](https://github.com/Bhagawat8/web-security-assessment-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/Bhagawat8/web-security-assessment-engine/actions/workflows/ci.yml)
+
 Reusable Python/Flask engine implementing checks `WEB-001` through `WEB-008` directly (no wrapped external scanners), with configurable target origin, paths, form-login contract, isolated role sessions, and canonical JSON, HTML, and CSV outputs.
 
 > **Confidentiality:** Test only against the supplied loopback lab (`lab.py`). Keep this project and any Git repo **private**; do not publish it or submit repository links. See [SUBMISSION.md](SUBMISSION.md) for clean-copy run steps.
@@ -17,6 +19,13 @@ python lab.py                               # mixed lab:  http://127.0.0.1:8081
 python lab.py --variant secure --port 8082  # secure lab: http://127.0.0.1:8082
 python app.py                               # UI & API:   http://127.0.0.1:5000
 pytest -v                                   # 76 automated tests
+```
+
+Or run the UI & API in Docker:
+
+```bash
+docker build -t web-security-assessment-engine .
+docker run --rm -p 5000:5000 -e FLASK_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')" web-security-assessment-engine
 ```
 
 ## Architecture & Stack
@@ -99,6 +108,8 @@ Result entry (`pass` example; failures add `severity` and `rationale`):
 ```
 
 Optional env vars: `FLASK_HOST`, `FLASK_PORT`, `FLASK_SECRET_KEY`, `SESSION_COOKIE_SECURE`, `ALLOW_NON_LOOPBACK`, `ALLOW_PRIVATE_NETWORKS`, `LOG_LEVEL`.
+
+> **Multi-worker note:** Always set a fixed `FLASK_SECRET_KEY` when running behind a multi-worker WSGI server (e.g., Gunicorn/Waitress); otherwise each worker generates random bytes and sessions/CSRF validation fail across workers.
 
 ---
 

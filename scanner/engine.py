@@ -179,5 +179,9 @@ class ScanEngine:
                     if client is not None:
                         try:
                             client.close()
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            logger.debug(
+                                "Failed to close HTTP client for scan %s: %s",
+                                resolved_scan_id,
+                                type(exc).__name__,
+                            )
